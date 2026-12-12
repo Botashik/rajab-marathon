@@ -11,4 +11,4 @@ window.SHEET_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbyuYl9r04synK
 
 window.SHEET_URL = "https://docs.google.com/spreadsheets/d/12xLdHWYi4TmSyi1576yZeEQNJeCn-3gPR8KspB1DP78/edit?usp=sharing";
 
-window.ADMIN_CODE = "bota2026";
+window.ADMIN_HASH = "6b100efc15c70bafee19040f75b96cb88c9a6a610c3cf2f4163e3464a95c1a21";
