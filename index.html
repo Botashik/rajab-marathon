@@ -596,6 +596,7 @@ function applyStatic(){
 /* ===== Кіру ===== */
 /* Адам = есім. Бір есімді жазсаң — кез келген телефоннан өз деректерің қайтады. */
 let PREV='';
+const isHidden=n=>(window.HIDE_NAMES||[]).map(norm).includes(norm(n));
 const pid=n=>'n_'+encodeURIComponent(norm(n)).slice(0,400);
 function needName(){renderNameGrid();$('#welcome').classList.toggle('on',!S.name)}
 async function enterName(v){
@@ -685,7 +686,7 @@ async function subscribe(){
   if(!DB){status();return}
   if(S.name)await sync();
   if(g!==GN)return;
-  try{const u=DB.collection(CB).onSnapshot(s=>{if(g!==GN)return;BOARD=s.docs.filter(d=>d.id.startsWith('n_')).map(d=>Object.assign({id:d.id},d.data()));rerenderSoft()},e=>console.warn('board',e));if(typeof u==='function')unsubs.push(u)}catch(e){}
+  try{const u=DB.collection(CB).onSnapshot(s=>{if(g!==GN)return;BOARD=s.docs.filter(d=>d.id.startsWith('n_')&&!isHidden(d.data().name)).map(d=>Object.assign({id:d.id},d.data()));rerenderSoft()},e=>console.warn('board',e));if(typeof u==='function')unsubs.push(u)}catch(e){}
   try{const u=DB.collection(CK).onSnapshot(s=>{if(g!==GN)return;KD=s.docs.filter(d=>d.id.startsWith('n_')).map(d=>({id:d.id,to:d.data().to||{}}));rerenderSoft()},e=>console.warn('kudos',e));if(typeof u==='function')unsubs.push(u)}catch(e){}
   render();status();
 }

@@ -1,6 +1,6 @@
 /* Service worker: lets the app open without internet.
    When you change index.html or config.js, change the version below. */
-const CACHE = 'rajab-v2';
+const CACHE = 'rajab-v3';
 const CORE = ['./', './index.html', './config.js', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
