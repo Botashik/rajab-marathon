@@ -636,12 +636,14 @@ addEventListener('offline',status);
 let GN=0,unsubs=[],ready=false,CB='board',CK='kudos',CLG='logs',CS='state',connecting=false;
 const GCFG={1:{key:'rajab-marathon-v1',cb:'board',ck:'kudos',cl:'logs',cs:'state'},2:{key:'rjb-group-v1',cb:'board2',ck:'kudos2',cl:'logs2',cs:'state2'}};
 function fbReady(){const c=window.FIREBASE_CONFIG||{};return !!(window.firebase&&c.apiKey&&!/^PASTE/.test(c.apiKey))}
-function checkAdmin(){
-  try{const q=new URLSearchParams(location.search).get('admin');if(q!==null){localStorage.setItem('rajab-admin',q);history.replaceState(null,'',location.pathname)}
-    return !!window.ADMIN_CODE&&localStorage.getItem('rajab-admin')===window.ADMIN_CODE}catch(e){return false}
+async function sha256(x){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x));return [...new Uint8Array(b)].map(v=>v.toString(16).padStart(2,'0')).join('')}
+async function checkAdmin(){
+  try{const q=new URLSearchParams(location.search).get('admin');if(q!==null){localStorage.setItem('rajab-admin',q.trim());history.replaceState(null,'',location.pathname)}
+    const v=localStorage.getItem('rajab-admin');if(!v||!window.ADMIN_HASH||!(window.crypto&&crypto.subtle))return false;
+    return (await sha256(v))===String(window.ADMIN_HASH).toLowerCase()}catch(e){return false}
 }
 async function connectBase(){
-  ADMIN=checkAdmin();if(ADMIN)$('#adminBtn').style.display='';
+  ADMIN=await checkAdmin();if(ADMIN)$('#adminBtn').style.display='';
   if(connecting||DB)return;
   if(!fbReady()){ready=true;status();return}
   connecting=true;
