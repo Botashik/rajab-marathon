@@ -588,15 +588,34 @@ function applyStatic(){
   $('#wTitle').textContent=t('Ассалаумағалайкум 🌙','Ассаламу алейкум 🌙');
   $('#wText').textContent=GN===2?(t('Rjb-ға қош келдіңіз. Есіміңізді жазып кіріңіз.','Добро пожаловать в Rjb. Введите своё имя, чтобы войти.')):(t('Режеп марафонына қош келдіңіз. Есіміңізді жазып кіріңіз.','Добро пожаловать в марафон Раджаба. Введите своё имя, чтобы войти.'));
   $('#nameIn').placeholder=t('Есіміңіз','Ваше имя');
+  $('#wText').textContent+=' '+t('Әр жолы бірдей есім жазыңыз — сонда деректеріңіз кез келген телефонда қайтады.','Каждый раз пишите одинаковое имя — тогда ваши данные вернутся на любом телефоне.');
   $('#enter').textContent=t('Кіру','Войти');
   $('#cmClose').textContent=t('Жабу','Закрыть');
 }
 
 /* ===== Кіру ===== */
+/* Адам = есім. Бір есімді жазсаң — кез келген телефоннан өз деректерің қайтады. */
+let PREV='';
+const pid=n=>'n_'+encodeURIComponent(norm(n)).slice(0,400);
 function needName(){renderNameGrid();$('#welcome').classList.toggle('on',!S.name)}
-$('#enter').onclick=()=>{const v=$('#nameIn').value.trim();if(!v)return;S.name=v.slice(0,24);touch();needName();render()};
+async function enterName(v){
+  v=v.trim().slice(0,24);if(!v)return;
+  const prev=PREV;PREV='';
+  if(prev&&norm(prev)!==norm(v)){
+    // басқа есімге ауысу немесе есімді түзету
+    if(S.dirty&&DB&&ME){S.name=prev;await push()}
+    let other=null;
+    if(DB){try{const r=await DB.doc(CLG+'/'+pid(v)).get();if(r.exists)other=r.data()}catch(e){}}
+    if(other){S={name:v,days:{},film:0,kudos:{},u:0,dirty:false,mig:0}}
+    else if(DB&&ME){const old=ME;[CB,CK].forEach(c=>{try{DB.doc(c+'/'+old).delete().catch(()=>{})}catch(e){}});
+      try{DB.doc(CLG+'/'+old).set({name:prev,moved:v,days:{},film:0,u:0,mig:1,ts:Date.now()}).catch(()=>{})}catch(e){}}
+  }
+  S.name=v;ME=pid(v);S.u=S.u||0;saveLocal();needName();render();
+  if(DB)await sync();else{touch()}
+}
+$('#enter').onclick=()=>enterName($('#nameIn').value);
 $('#nameIn').addEventListener('keydown',e=>{if(e.key==='Enter')$('#enter').click()});
-$('#who').onclick=()=>{$('#nameIn').value=S.name;S.name='';needName()};
+$('#who').onclick=()=>{PREV=S.name;$('#nameIn').value=S.name;S.name='';needName()};
 
 /* ===== Синхрондау: Firebase + Google Sheet (оффлайн-first) ===== */
 let timer=0,busy=false,sheetT=0;
@@ -607,15 +626,16 @@ function status(){
   else el.textContent=t('✓ Синхрондалды','✓ Синхронизировано');
 }
 function schedule(){clearTimeout(timer);timer=setTimeout(push,900)}
+function boardDoc(s){return {name:s.name,pts:pts(s),b:tiers(s),n:numsOf(s),dm:dmOf(s),ts:Date.now()}}
 async function push(){
   if(!DB||!ME||!S.name||!S.dirty||busy)return;
   if(!navigator.onLine){status();return}
+  if(ME!==pid(S.name))ME=pid(S.name);
   busy=true;const u=S.u;
   try{
-    await DB.doc(CB+'/'+ME).set({name:S.name,pts:pts(S),b:tiers(S),n:numsOf(S),dm:dmOf(S),ts:Date.now()});
+    await DB.doc(CLG+'/'+ME).set({name:S.name,days:S.days,film:S.film,kudos:S.kudos||{},u:S.u,mig:S.mig?1:0,ts:Date.now()});
+    await DB.doc(CB+'/'+ME).set(boardDoc(S));
     await DB.doc(CK+'/'+ME).set({to:S.kudos||{},ts:Date.now()});
-    await DB.doc(CLG+'/'+ME).set({name:S.name,days:S.days,film:S.film,ts:Date.now()});
-    await DB.doc('users/'+ME+'/private/'+CS).set({name:S.name,days:S.days,film:S.film,kudos:S.kudos||{},u:S.u});
     if(S.u===u){S.dirty=false;saveLocal()}
     clearTimeout(sheetT);sheetT=setTimeout(sheetPush,4000);
   }catch(e){console.warn('push',e)}
@@ -623,15 +643,75 @@ async function push(){
   if(S.dirty)schedule();
 }
 /* Google Sheet-ке жіберу (Apps Script web app) */
-function sheetPush(){
-  const url=window.SHEET_WEBAPP_URL;if(!url||!ME||!S.name)return;
-  const n=numsOf(S);
-  const body={uid:ME,group:GN,name:S.name,pts:pts(S),active:activeDays(S),dm:dmOf(S),
-    cols:NUMS().map(x=>[x[1],n[x[2]]!=null?n[x[2]]:0])};
-  try{fetch(url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)}).catch(()=>{})}catch(e){}
-}
+function sheetBody(id,name,p,n,dm){let a=0;for(const ch of (dm||''))if(ch!=='0')a++;
+  return {uid:id,group:GN,name,pts:p,active:a,dm:dm||'',cols:NUMS().map(x=>[x[1],(n||{})[x[2]]!=null?n[x[2]]:0])}}
+function sheetSend(body){const url=window.SHEET_WEBAPP_URL;if(!url)return Promise.resolve();
+  try{return fetch(url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)}).catch(()=>{})}catch(e){return Promise.resolve()}}
+function sheetPush(){if(!ME||!S.name)return;sheetSend(sheetBody(ME,S.name,pts(S),numsOf(S),dmOf(S)))}
 addEventListener('online',()=>{status();if(!DB)connectBase();else push()});
 addEventListener('offline',status);
+
+/* Екі жазбаны біріктіру: әр күн, әр амал бойынша үлкенін алады */
+function mergeMax(dst,src){
+  const d=src.days||{};
+  for(const k in d){const a=Object.assign({},dst.days[k]||{}),b=d[k]||{};for(const f in b)a[f]=Math.max(+a[f]||0,+b[f]||0);dst.days[k]=a}
+  dst.film=Math.max(+dst.film||0,+src.film||0);
+  dst.kudos=Object.assign({},src.kudos||src.to||{},dst.kudos||{});
+}
+/* Ескі нұсқадағы (телефонға байланған) жазбалар — есімі бойынша */
+async function oldByName(){
+  const m=new Map();
+  try{const q=await DB.collection(CLG).get();q.docs.forEach(d=>{if(d.id.startsWith('n_'))return;const x=d.data();const k=norm(x.name);if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(x)})}catch(e){console.warn('old',e)}
+  return m;
+}
+async function sync(){
+  const g=GN;if(!DB||!S.name){status();return}
+  ME=pid(S.name);
+  let remote=null;
+  try{const r=await DB.doc(CLG+'/'+ME).get();if(r.exists)remote=r.data()}catch(e){console.warn('state',e)}
+  if(g!==GN)return;
+  if(remote&&(+remote.u||0)>(+S.u||0)){S.days=remote.days||{};S.film=remote.film||0;S.kudos=Object.assign({},remote.kudos||{},S.kudos||{});S.u=+remote.u;S.mig=remote.mig?1:0;S.dirty=false}
+  else if((+S.u||0)>(remote?+remote.u||0:0))S.dirty=true;
+  if(!S.mig&&!(remote&&remote.mig)){
+    const old=(await oldByName()).get(norm(S.name))||[];
+    if(g!==GN)return;
+    old.forEach(x=>mergeMax(S,x));
+    S.mig=1;S.u=Date.now();S.dirty=true;
+  }
+  saveLocal();needName();render();status();push();
+}
+async function subscribe(){
+  const g=GN;
+  if(!DB){status();return}
+  if(S.name)await sync();
+  if(g!==GN)return;
+  try{const u=DB.collection(CB).onSnapshot(s=>{if(g!==GN)return;BOARD=s.docs.filter(d=>d.id.startsWith('n_')).map(d=>Object.assign({id:d.id},d.data()));rerenderSoft()},e=>console.warn('board',e));if(typeof u==='function')unsubs.push(u)}catch(e){}
+  try{const u=DB.collection(CK).onSnapshot(s=>{if(g!==GN)return;KD=s.docs.filter(d=>d.id.startsWith('n_')).map(d=>({id:d.id,to:d.data().to||{}}));rerenderSoft()},e=>console.warn('kudos',e));if(typeof u==='function')unsubs.push(u)}catch(e){}
+  render();status();
+}
+
+/* ===== Админ құралдары ===== */
+async function adminMigrate(btn){
+  if(!DB)return;btn.disabled=true;const g=GN;let n=0;
+  const old=await oldByName();
+  for(const [k,list] of old){
+    if(g!==GN)return;
+    const name=list.map(x=>x.name).find(Boolean)||k,id=pid(name);
+    let cur=null;try{const r=await DB.doc(CLG+'/'+id).get();if(r.exists)cur=r.data()}catch(e){}
+    if(cur&&cur.mig)continue;
+    const s={name:cur?cur.name:name,days:cur?(cur.days||{}):{},film:cur?(cur.film||0):0,kudos:cur?(cur.kudos||{}):{}};
+    list.forEach(x=>mergeMax(s,x));
+    const u=Date.now();
+    try{await DB.doc(CLG+'/'+id).set({name:s.name,days:s.days,film:s.film,kudos:s.kudos,u,mig:1,ts:u});await DB.doc(CB+'/'+id).set(boardDoc(s));n++}catch(e){console.warn('mig',e)}
+    btn.textContent='… '+n;
+  }
+  btn.textContent='✓ '+n+t(' адам көшірілді',' перенесено');
+}
+async function adminSheet(btn){
+  if(!window.SHEET_WEBAPP_URL)return;btn.disabled=true;const L=boardList();let i=0;
+  for(const p of L){await sheetSend(sheetBody(p.id,p.name,p.pts,p.n,p.dm));i++;btn.textContent='… '+i+'/'+L.length;await new Promise(r=>setTimeout(r,500))}
+  btn.textContent='✓ '+i+'/'+L.length;
+}
 
 let GN=0,unsubs=[],ready=false,CB='board',CK='kudos',CLG='logs',CS='state',connecting=false;
 const GCFG={1:{key:'rajab-marathon-v1',cb:'board',ck:'kudos',cl:'logs',cs:'state'},2:{key:'rjb-group-v1',cb:'board2',ck:'kudos2',cl:'logs2',cs:'state2'}};
@@ -652,33 +732,17 @@ async function connectBase(){
     const auth=firebase.auth();
     let user=await new Promise(r=>{const un=auth.onAuthStateChanged(x=>{un();r(x)})});
     if(!user)user=(await auth.signInAnonymously()).user;
-    ME=user.uid;
     DB=firebase.firestore();
   }catch(e){console.warn('firebase',e)}
   connecting=false;ready=true;
   if(GN)subscribe();else status();
-}
-async function subscribe(){
-  const g=GN;
-  if(!DB||!ME){status();return}
-  try{
-    const r=await DB.doc('users/'+ME+'/private/'+CS).get();
-    if(g!==GN)return;
-    if(r.exists&&!r.metadata?.fromCache){const d=r.data();
-      if(d&&(+d.u||0)>S.u){S.days=d.days||{};S.film=d.film||0;S.kudos=d.kudos||S.kudos||{};S.name=S.name||d.name||'';S.u=d.u;S.dirty=false;saveLocal();needName()}
-      else if(S.u>(+d.u||0))S.dirty=true}
-    else if(!r.exists&&S.u>0)S.dirty=true;
-  }catch(e){console.warn('state',e)}
-  if(g!==GN)return;
-  try{const u=DB.collection(CB).onSnapshot(s=>{if(g!==GN)return;BOARD=s.docs.map(d=>Object.assign({id:d.id},d.data()));rerenderSoft()},e=>console.warn('board',e));if(typeof u==='function')unsubs.push(u)}catch(e){}
-  try{const u=DB.collection(CK).onSnapshot(s=>{if(g!==GN)return;KD=s.docs.map(d=>({id:d.id,to:d.data().to||{}}));rerenderSoft()},e=>console.warn('kudos',e));if(typeof u==='function')unsubs.push(u)}catch(e){}
-  render();status();push();
 }
 function setGroup(n){
   unsubs.forEach(u=>{try{u()}catch(e){}});unsubs=[];
   GN=n;const c=GCFG[n];KEY=c.key;CB=c.cb;CK=c.ck;CLG=c.cl;CS=c.cs;
   ITEMS=n===2?ITEMS2:ITEMS1;GC=GCS[n];
   S={name:'',days:{},film:0,kudos:{},u:0,dirty:false};loadLocal();
+  ME=S.name?pid(S.name):null;PREV='';
   BOARD=[];KD=[];INF.__t=false;
   try{localStorage.setItem('rajab-group',String(n))}catch(e){}
   document.body.classList.remove('ingate');
@@ -923,11 +987,14 @@ function rAdmin2(){
   const sheet=window.SHEET_URL?`<a class="btn" href="${esc(window.SHEET_URL)}" target="_blank" rel="noopener">📊 ${t('Google Sheet ашу','Открыть Google Sheet')}</a>`:`<small>${t('config.js ішіне SHEET_URL жазыңыз','Укажите SHEET_URL в config.js')}</small>`;
   $('#p-admin').innerHTML=`<div class="card rv"><h3>${t('Нәтижелер','Результаты')}</h3>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${sheet}<button class="btn ghost" type="button" id="csvB">⬇️ CSV</button></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button class="btn ghost" type="button" id="migB">🔁 ${t('Ескі деректерді біріктіру','Объединить старые данные')}</button><button class="btn ghost" type="button" id="shB">📤 ${t('Бәрін Sheet-ке жіберу','Отправить всех в Sheet')}</button></div>
     <p style="margin:10px 0 0;font-size:13px">${DB?t('✓ Firebase қосулы','✓ Firebase подключён'):t('⚠️ Firebase қосылмаған (config.js)','⚠️ Firebase не подключён (config.js)')}</p></div>
     <div class="card rv"><h3>${t('Қатысушылар (ұйымдастырушы беті)','Участники (страница организатора)')}</h3>
     <p>${t('Қатысушылар','Участников')}: <b>${L.length}</b></p><div class="tw"><table><thead><tr><th>${t('Есім','Имя')}</th><th>${t('Ұпай','Очки')}</th><th>${t('Деңгей','Уровень')}</th></tr></thead><tbody>${tr||'<tr><td colspan="3">'+t('Әзірше деректер жоқ','Пока нет данных')+'</td></tr>'}</tbody></table></div></div>
     <div class="card rv"><h3>${t('Менің нақты сандарым','Мои точные цифры')}</h3><p>${GC.tah?'Тахаджуд: <b>'+total(S,'t')+'</b> · ':''}${ITEMS.map(i=>esc(it(i,'t'))+': <b>'+total(S,i.k)+'</b>').join(' · ')}</p></div>`;
   const cb=$('#csvB');if(cb)cb.onclick=csvExport;
+  const mb=$('#migB');if(mb)mb.onclick=()=>adminMigrate(mb);
+  const sb=$('#shB');if(sb)sb.onclick=()=>adminSheet(sb);
 }
 function allDaily(x){return ITEMS.filter(i=>i.dg).every(i=>(+x[i.k]||0)>=i.dg)}
 const allDone2=x=>(GC.tah?!!x.t:true)&&ITEMS.every(i=>i.opt?true:i.dg?(+x[i.k]||0)>=i.dg:(+x[i.k]||0)>0);
